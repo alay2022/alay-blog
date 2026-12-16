@@ -5,14 +5,9 @@ pages_build_output_dir = "public"
 compatibility_date = "2025-04-01"
 compatibility_flags = ["nodejs_compat"]
 
-[vars]
-SITE_NAME = "Blog记事本"
-SITE_AUTHOR = "Blog记事本"
-SITE_BIO = "记录与分享"
-BLOG_API_AUTHOR = "admin"
-# 首次启动前建议设置 ADMIN_PASSWORD；不设置则默认 admin / admin 并强制改密。
-# ADMIN_USERNAME = "admin"
-# ADMIN_PASSWORD = "change-me-before-first-login"
+# 环境变量一个都不用建：首次访问自动建表、建管理员
+# （账号 admin、密码 admin，不强制改密，登录后自行修改）
+# 和默认站点设置，站名/作者名/简介登录后在站点设置里改。
 
 [[d1_databases]]
 binding = "DB"
