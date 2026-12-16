@@ -1678,17 +1678,17 @@ const blogArticleScript = `<script>
  }
  document.addEventListener('paste',function(e){
   if(!editing||!vditor||!e.target.closest||!e.target.closest('#ieVditor'))return;
-  var t=String(e.clipboardData&&e.clipboardData.getData?e.clipboardData.getData('text/plain'):'').replace(/^\s+|\s+$/g,'');
-  if(/^https?:\/\/[^\s]+\.(mp4|webm|mov)(\?[^\s]*)?$/i.test(t)){
+  var t=String(e.clipboardData&&e.clipboardData.getData?e.clipboardData.getData('text/plain'):'').replace(/^\\s+|\\s+$/g,'');
+  if(/^https?:\\/\\/[^\\s]+\\.(mp4|webm|mov)(\\?[^\\s]*)?$/i.test(t)){
    e.preventDefault();e.stopPropagation();
-   vditor.insertValue('\n\n<video controls playsinline preload="metadata" src="'+t+'" style="max-width:100%"></video>\n\n');
+   vditor.insertValue('\\n\\n<video controls playsinline preload="metadata" src="'+t+'" style="max-width:100%"></video>\\n\\n');
   }
  },true);
  function uploadFile(file){
   if(!file)return;
   var type=String(file.type||'');
   var isImg=type.indexOf('image/')===0, isVid=type.indexOf('video/')===0;
-  var attachExt=/\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i.test(file.name||'');
+  var attachExt=/\\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i.test(file.name||'');
   if(!isImg&&!isVid&&!attachExt)return ieMsg('仅支持图片、视频和小文件附件');
   if(isImg&&file.size>10*1024*1024)return ieMsg('图片不能超过10MB');
   if(isVid&&file.size>200*1024*1024)return ieMsg('视频不能超过200MB');
@@ -1699,9 +1699,9 @@ const blogArticleScript = `<script>
   }).then(function(r){
    ieMsg('');
    if(!vditor)return;
-   if(isVid)vditor.insertValue('\n\n<video controls playsinline preload="metadata" src="'+r.url+'" style="max-width:100%"></video>\n\n');
-   else if(!isImg)vditor.insertValue('\n\n['+(r.name||file.name||'附件')+']('+r.url+')\n\n');
-   else vditor.insertValue('\n\n![]('+r.url+')\n\n');
+   if(isVid)vditor.insertValue('\\n\\n<video controls playsinline preload="metadata" src="'+r.url+'" style="max-width:100%"></video>\\n\\n');
+   else if(!isImg)vditor.insertValue('\\n\\n['+(r.name||file.name||'附件')+']('+r.url+')\\n\\n');
+   else vditor.insertValue('\\n\\n![]('+r.url+')\\n\\n');
   }).catch(function(e){ieMsg('上传失败：'+e.message)});
  }
  /* 图片菜单（同后台：设为封面/内容页隐藏/宽度上限60%·80%·100%·120%，写入 alt 标记） */
