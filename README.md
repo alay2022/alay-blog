@@ -115,6 +115,19 @@ http/https，拒绝凭据、localhost 和解析到内网地址的域名，并限
 重定向、大小、类型和频率。Cloudflare Workers 无法像 Node 服务一样
 固定解析 IP 后连接，DNS rebinding 防护弱于自建 Node 版。
 
+## 更新
+
+Fork 默认不会自动跟随上游更新，两种方式任选：
+
+- **自动同步（推荐）**：仓库带了 `.github/workflows/sync-upstream.yml`，
+  每天自动把上游更新合并进你的 `main`，Pages 随即自动部署。
+  Fork 后 Actions 默认禁用，需先到仓库 **Actions** 页手动启用一次。
+- **手动同步**：到你 fork 的仓库主页点 **Sync fork → Update branch**，
+  同步完成后 Pages 自动部署。
+
+更新只动代码，文章、用户、设置在 D1，图片在 R2，都不受影响。
+如果你改过代码且与上游冲突，自动同步会失败，需要手动处理冲突后再同步。
+
 ## 平台差异
 
 - 域名绑定和 HTTPS 由 Cloudflare Pages 负责，站点设置里没有域名项。
