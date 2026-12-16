@@ -103,6 +103,53 @@ const DDL = [
   `CREATE INDEX IF NOT EXISTS idx_blog_viewer_exp ON blog_viewer_sessions(expires_at)`,
 ];
 
+// 自动补列：老用户 D1 缺新版字段时，ensure() 首次访问自动 ALTER 补齐，
+// 同步代码后不用手动跑迁移。以后新增字段必须同时加进 DDL 和这里，
+// 且带 DEFAULT（SQLite 加列限制：不能 UNIQUE，NOT NULL 必须有默认值）。
+const COLUMNS = {
+  users: {
+    real_name: "TEXT NOT NULL DEFAULT ''", grp: "TEXT NOT NULL DEFAULT 'Blog用户'",
+    status: "TEXT NOT NULL DEFAULT '启用'", color: 'INTEGER NOT NULL DEFAULT 0',
+    last_login: 'TEXT', created_at: 'TEXT', mail: "TEXT NOT NULL DEFAULT ''",
+    nick: "TEXT NOT NULL DEFAULT ''", avatar_text: "TEXT NOT NULL DEFAULT ''",
+    avatar_color: 'INTEGER NOT NULL DEFAULT 0', perm_system: 'INTEGER NOT NULL DEFAULT 0',
+    perm_pin: 'INTEGER NOT NULL DEFAULT 0', perm_tag: 'INTEGER NOT NULL DEFAULT 0',
+    must_change_password: 'INTEGER NOT NULL DEFAULT 0',
+  },
+  sys_groups: {
+    parent_id: 'INTEGER NOT NULL DEFAULT 0', sort: 'INTEGER NOT NULL DEFAULT 0',
+    code: "TEXT NOT NULL DEFAULT ''",
+  },
+  blog_posts: {
+    title: 'TEXT', category: "TEXT DEFAULT '未分类'", content: 'TEXT',
+    status: "TEXT DEFAULT 'draft'", author_id: 'INTEGER DEFAULT 0',
+    created_at: 'INTEGER', updated_at: 'INTEGER',
+    public_visible: 'INTEGER DEFAULT 0', pinned: 'INTEGER DEFAULT 0',
+  },
+  blog_settings: { v: 'TEXT', updated_at: 'INTEGER' },
+  blog_api_keys: {
+    user_id: 'INTEGER NOT NULL DEFAULT 0', key_hash: "TEXT NOT NULL DEFAULT ''",
+    created_at: 'INTEGER', updated_at: 'INTEGER', last_used_at: 'INTEGER',
+  },
+  blog_image_owners: { user_id: 'INTEGER NOT NULL DEFAULT 0', created_at: 'INTEGER' },
+  blog_viewer_sessions: {
+    user_id: 'INTEGER NOT NULL DEFAULT 0', created_at: 'INTEGER', expires_at: 'INTEGER',
+  },
+  op_logs: { username: 'TEXT', action: 'TEXT', detail: 'TEXT', ip: 'TEXT', created_at: 'TEXT' },
+};
+
+async function ensureColumns() {
+  for (const [table, cols] of Object.entries(COLUMNS)) {
+    const { results } = await ENV.DB.prepare(`PRAGMA table_info(${table})`).all();
+    const have = new Set((results || []).map(r => r.name));
+    for (const [name, def] of Object.entries(cols)) {
+      if (!have.has(name)) {
+        await ENV.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`).run();
+      }
+    }
+  }
+}
+
 function translateSql(sql) {
   let s = String(sql || '');
   s = s.replace(/\s+FOR\s+UPDATE\b/gi, '');
@@ -170,6 +217,7 @@ export async function ensure() {
   if (!ensurePromise) {
     ensurePromise = (async () => {
       for (const sql of DDL) await ENV.DB.prepare(sql).run();
+      await ensureColumns();
       await ENV.DB.prepare(
         `INSERT OR IGNORE INTO sys_groups(name,parent_id,sort,code) VALUES
          ('管理员',0,1,'admin'),('Blog用户',0,2,'blog')`).run();
