@@ -54,6 +54,33 @@ const blogCoverThumb = cover => {
    /upload/YYYY-MM/名、/upload/名、/upload/thumb/名 三种引用都支持，
    thumb 引用按同名原图（同 stem）映射回原图；外链图片一律忽略。 */
 const BLOG_IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
+const BLOG_VIDEO_EXT = /\.(mp4|webm|mov)$/i;
+const BLOG_ATTACH_EXT = /\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i;
+const BLOG_MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|webm|mov|zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i;
+const BLOG_ATTACH_MIME = { zip:'application/zip', rar:'application/vnd.rar', '7z':'application/x-7z-compressed', pdf:'application/pdf', doc:'application/msword', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls:'application/vnd.ms-excel', xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt:'application/vnd.ms-powerpoint', pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation', txt:'text/plain', md:'text/markdown' };
+const blogAttachExtOf = name => { const m = String(name || '').match(BLOG_ATTACH_EXT); return m ? '.' + m[1].toLowerCase() : ''; };
+function blogFmtSize(n) {
+  n = Number(n) || 0;
+  if (n >= 1024 * 1024 * 1024) return (n / 1073741824).toFixed(1).replace(/\.0$/, '') + 'G';
+  if (n >= 1024 * 1024) return Math.round(n / 1048576) + 'M';
+  if (n >= 1024) return Math.round(n / 1024) + 'K';
+  return n + 'B';
+}
+async function blogUploadName(ym, original, ext) {
+  await loadImageIndex();
+  let base = String(original || '').split(/[\\/]/).pop().trim();
+  base = base.replace(/[\u0000-\u001f<>:"|?*]/g, '_').slice(0, 120);
+  if (!base || base === '.' || base === '..') base = 'file' + ext;
+  if (!base.toLowerCase().endsWith(ext.toLowerCase())) base += ext;
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const suf = dot > 0 ? base.slice(dot) : ext;
+  let name = base, i = 0;
+  while (imageExists(ym + '/' + name) || (BLOG_IMG_EXT.test(name) && imageExists('thumb/' + blogThumbName(name)))) {
+    i++; name = stem + '-' + i + suf;
+  }
+  return name;
+}
 async function blogImageStemIndex() {
   const map = new Map();
   await loadImageIndex();
@@ -80,7 +107,7 @@ async function blogImageKeyFromUrl(raw, stemIndex) {
     return idx.get(stem) || ('thumb/' + parts[1]); /* 找不到原图时至少记下缩略图本身 */
   }
   if (parts.length === 2 && !/^\d{4}-\d{2}$/.test(parts[0])) return null;
-  if (!BLOG_IMG_EXT.test(parts[parts.length - 1])) return null;
+  if (!BLOG_MEDIA_EXT.test(parts[parts.length - 1])) return null;
   return parts.join('/');
 }
 async function blogLocalImageKeys(content, stemIndex) {
@@ -90,6 +117,12 @@ async function blogLocalImageKeys(content, stemIndex) {
   for (const m of s.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+[^)]*)?\)/g))
     jobs.push(blogImageKeyFromUrl(m[1], stemIndex).then(k => { if (k) keys.add(k); }));
   for (const m of s.matchAll(/<img[^>]+src=["']([^"']+)["']/gi))
+    jobs.push(blogImageKeyFromUrl(m[1], stemIndex).then(k => { if (k) keys.add(k); }));
+  for (const m of s.matchAll(/\[[^\]]*\]\(\s*([^)\s]+)(?:\s+[^)]*)?\)/g))
+    jobs.push(blogImageKeyFromUrl(m[1], stemIndex).then(k => { if (k) keys.add(k); }));
+  for (const m of s.matchAll(/<(?:video|source)[^>]+src=["']([^"']+)["']/gi))
+    jobs.push(blogImageKeyFromUrl(m[1], stemIndex).then(k => { if (k) keys.add(k); }));
+  for (const m of s.matchAll(/<a[^>]+href=["']([^"']+)["']/gi))
     jobs.push(blogImageKeyFromUrl(m[1], stemIndex).then(k => { if (k) keys.add(k); }));
   await Promise.all(jobs);
   return keys;
@@ -105,7 +138,7 @@ function blogImageAbsPath(key) {
   if (!parts.length || parts.length > 2) return null;
   if (parts.some(p => p === '..' || p === '.' || p.includes('\\'))) return null;
   if (parts.length === 2 && !/^\d{4}-\d{2}$/.test(parts[0])) return null;
-  if (!BLOG_IMG_EXT.test(parts[parts.length - 1])) return null;
+  if (!BLOG_MEDIA_EXT.test(parts[parts.length - 1])) return null;
   return parts.join('/');
 }
 async function blogDeleteImageFile(rel) {
@@ -119,8 +152,8 @@ async function blogDeleteImageKey(key) {
     return gone;
   }
   if (await blogDeleteImageFile(key)) gone.push(key);
-  const thumb = 'thumb/' + blogThumbName(path.basename(key));
-  if (await blogDeleteImageFile(thumb)) gone.push(thumb);
+  if (BLOG_IMG_EXT.test(key)) { const thumb = 'thumb/' + blogThumbName(path.basename(key));
+  if (await blogDeleteImageFile(thumb)) gone.push(thumb); }
   return gone;
 }
 async function blogImageReferenced(key, excludePostId, stemIndex) {
@@ -157,7 +190,7 @@ async function blogCleanupImages(removedKeys, excludePostId) {
     } catch (e) { console.error('[blog] 清理图片失败', key, e && e.message); }
   }
 }
-/* 贴图管理：图片相对键 → 引用（文章 id/标题、是否被头像引用） */
+/* 媒体管理：图片相对键 → 引用（文章 id/标题、是否被头像引用） */
 async function blogImageRefMap() {
   const map = new Map();
   const mark = (key, ref) => {
@@ -190,13 +223,14 @@ async function blogImageRefMap() {
 }
 function blogClean(html) {
   return sanitizeHtml(String(html || ''), {
-    allowedTags: ['p','br','b','strong','i','em','u','s','h1','h2','h3','h4','blockquote','ul','ol','li','a','img','pre','code','hr','span','div','table','thead','tbody','tr','td','th'],
-    allowedAttributes: { a: ['href','target','rel'], img: ['src','alt','style'], '*': ['style'] },
+    allowedTags: ['p','br','b','strong','i','em','u','s','h1','h2','h3','h4','blockquote','ul','ol','li','a','img','video','source','pre','code','hr','span','div','table','thead','tbody','tr','td','th'],
+    allowedAttributes: { a: ['href','target','rel'], img: ['src','alt','style'], video: ['src','controls','playsinline','preload','style'], source: ['src','type'], '*': ['style'] },
     allowedSchemes: ['http','https'],
     allowedStyles: { '*': { 'text-align': [/^(left|center|right)$/], 'max-width': [/^100%$/], 'color': [/^#[0-9a-fA-F]{3,8}$/, /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/] } },
     transformTags: { a: (t, a) => ({ tagName: 'a', attribs: { href: a.href || '#', target: '_blank', rel: 'noopener' } }),
       img: (t, a) => ['封面', '隐藏'].includes(blogImgAltParse(a.alt || '').base)
-        ? { tagName: 'span', attribs: {} } : { tagName: 'img', attribs: a } }
+        ? { tagName: 'span', attribs: {} } : { tagName: 'img', attribs: a },
+      video: (t, a) => ({ tagName: 'video', attribs: { src: a.src || '', controls: '', playsinline: '', preload: 'metadata', style: 'max-width:100%;display:block;margin:18px auto;border-radius:12px' } }) }
   });
 }
 const blogIsHtml = c => /^\s*</.test(String(c || ''));
@@ -215,13 +249,32 @@ function blogMdHtml(t) {
   let s = escH(String(t || ''));
   s = s.replace(/&lt;span style=(?:"|')color:(#[0-9a-fA-F]{3,8})(?:"|')&gt;/g, '<span style="color:$1">')
        .replace(/&lt;\/span&gt;/g, '</span>');
+  const blogVideoTag = src => '<video controls playsinline preload="metadata" src="' + src + '" style="max-width:100%;display:block;margin:18px auto;border-radius:12px"></video>';
+  const blogAttachCard = (name, url) => {
+    const clean = x => String(x || '').replace(/"/g, '');
+    const u = clean(url);
+    let nm = clean(name).trim();
+    if (!nm || /^https?:\/\//.test(nm)) { try { nm = decodeURIComponent(u.split(/[?#]/)[0].split('/').pop() || '附件'); } catch (e) { nm = '附件'; } }
+    const ext = (nm.match(/\.([a-z0-9]+)$/i) || u.match(/\.([a-z0-9]+)(?:[?#]|$)/i) || [, 'FILE'])[1].toUpperCase();
+    let size = '';
+    if (u.startsWith('/upload/')) {
+      try {
+        const rel = decodeURIComponent(u.slice('/upload/'.length).split(/[?#]/)[0]);
+        const info = imageInfo(rel);
+        if (info && info.size) size = blogFmtSize(info.size);
+      } catch (e) {}
+    }
+    return '<a class="blog-attach" href="' + u + '" download><span class="blog-attach-ext">' + ext + '</span><span class="blog-attach-main"><span class="blog-attach-name">' + nm + '</span>' + (size ? '<span class="blog-attach-size">' + size + '</span>' : '') + '</span><span class="blog-attach-dl">下载</span></a>';
+  };
+  s = s.replace(/&lt;video\b[^&]*?src=(?:"|')((?:https?:[^"'\s]+|\/upload\/[^"'\s]+)\.(?:mp4|webm|mov)(?:\?[^"'\s]*)?)(?:"|')[^&]*?&gt;(?:&lt;\/video&gt;)?/gi,
+    (m, src) => blogVideoTag(src));
   const codeBlocks=[];
   s = s.replace(/(^|\n)(`{3,})[^\n]*\n([\s\S]*?)\n\2(?=\n|$)/g,(m,prefix,fence,c)=>{codeBlocks.push(c);return prefix+'\u0003'+(codeBlocks.length-1)+'\u0004';});
   const inline = x => { const codes=[]; x=x.replace(/`([^`]+)`/g,(m,c)=>{codes.push(c);return '\u0001'+(codes.length-1)+'\u0002';}); return x
     .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/~~([^~]+)~~/g,'<s>$1</s>')
-    .replace(/!\[([^\]]*)\]\((https?:[^)\s]+|\/upload\/[^)\s]+)\)/g,(m,alt,src)=>{const p=blogImgAltParse(alt);if(p.base==='封面'||p.base==='隐藏')return '';return `<img src="${src}" alt="${p.base}" style="width:auto;max-width:min(${BLOG_IMG_CAP_PX[p.width]}px,100%);max-height:900px;height:auto;display:block;margin:18px auto">`;})
+    .replace(/!\[([^\]]*)\]\((https?:[^)\s]+|\/upload\/[^)\s]+)\)/g,(m,alt,src)=>{if(/\.(mp4|webm|mov)(\?[^)\s]*)?$/i.test(src))return blogVideoTag(src);if(/\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)(\?[^)\s]*)?$/i.test(src))return blogAttachCard(alt,src);const p=blogImgAltParse(alt);if(p.base==='封面'||p.base==='隐藏')return '';return `<img src="${src}" alt="${p.base}" style="width:auto;max-width:min(${BLOG_IMG_CAP_PX[p.width]}px,100%);max-height:900px;height:auto;display:block;margin:18px auto">`;})
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/(?<![\w"'=>\(])(https?:\/\/[^\s<]+)/g,(m,u)=>{const t=u.match(/[，。；：、）】》」』]+$/);const url=t?u.slice(0,-t[0].length):u;return '<a href="'+url+'" target="_blank" rel="noopener">'+url+'</a>'+(t?t[0]:'');}).replace(/\u0001(\d+)\u0002/g,(m,i)=>'<code>'+codes[+i]+'</code>'); };
+    .replace(/(?<![\w"'=>\(])(https?:\/\/[^\s<]+)/g,(m,u)=>{const t=u.match(/[，。；：、）】》」』]+$/);const url=t?u.slice(0,-t[0].length):u;return (/\.(mp4|webm|mov)(\?[^\s]*)?$/i.test(url)?blogVideoTag(url):(/\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)(\?[^\s]*)?$/i.test(url)?blogAttachCard(url,url):'<a href="'+url+'" target="_blank" rel="noopener">'+url+'</a>'))+(t?t[0]:'');}).replace(/\u0001(\d+)\u0002/g,(m,i)=>'<code>'+codes[+i]+'</code>'); };
   let html='', inUl=false, inOl=false, inTable=false, pendingRow=null;
   const rowHtml=cells=>'<tr>'+cells.map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>';
   const flushPending=()=>{ if(pendingRow){ html+='<div class="table-wrap"><table>'+rowHtml(pendingRow); pendingRow=null; inTable=true; } };
@@ -630,7 +683,15 @@ html.dark .art-sub{color:#9aa0a8}
 .body{line-height:1.95;font-size:16px;word-break:normal;overflow-wrap:break-word;color:#2e3238;min-width:0;max-width:100%}
 .body h2{font-size:22px;margin:34px 0 12px}.body h3{font-size:18px;margin:28px 0 10px}
 .body p{margin:14px 0}.body img{width:auto;max-width:min(700px,100%);max-height:900px;height:auto;border-radius:12px;display:block;margin:18px auto}
-.body img{cursor:zoom-in}
+.body img{cursor:zoom-in}.body video{max-width:100%;display:block;margin:18px auto;border-radius:12px;background:#000}
+.body .blog-attach{display:flex;align-items:center;gap:12px;max-width:560px;margin:18px auto;padding:12px 16px;border:1px solid #e3e0d8;border-radius:12px;background:#faf8f3;color:inherit;text-decoration:none}
+.body .blog-attach:hover{border-color:#2563eb}
+.body .blog-attach-ext{flex:none;font-size:12px;font-weight:700;color:#fff;background:#2563eb;border-radius:8px;padding:8px 10px;letter-spacing:.5px}
+.body .blog-attach-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.body .blog-attach-name{font-weight:600;word-break:break-all}
+.body .blog-attach-size{font-size:12px;color:#888}
+.body .blog-attach-dl{flex:none;color:#2563eb;font-size:14px}
+html.dark .body .blog-attach{background:#20242e;border-color:#333945}
 .lb-mask{position:fixed;inset:0;background:rgba(10,12,16,.93);z-index:9999;display:none;align-items:center;justify-content:center;overflow:hidden;touch-action:none}
 .lb-mask.on{display:flex}
 .lb-img{max-width:96vw;max-height:96vh;border-radius:6px;user-select:none;-webkit-user-drag:none;cursor:grab;will-change:transform}
@@ -757,7 +818,7 @@ html.dark .srch-res span{color:#9aa0a8}
 .page-head{display:flex;align-items:center;justify-content:space-between;gap:16px}.page-head .page-title{margin:0}
 .user-admin{margin-top:4px}.user-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.user-tabs{display:flex;gap:8px}.user-tab{border:none;background:#eef3fe;color:#2563eb;border-radius:999px;padding:5px 16px;font-size:13.5px;cursor:pointer;font-family:inherit}.user-tab.on{background:#2563eb;color:#fff}.user-add{border:none;background:#2563eb;color:#fff;border-radius:999px;padding:6px 18px;font-size:13.5px;cursor:pointer;font-family:inherit}.user-table{width:100%;border-collapse:collapse;font-size:14px}.user-table th,.user-table td{padding:10px 8px;border-bottom:1px solid #f0ece2;text-align:left;vertical-align:middle}.user-table th{color:#9aa0a8;font-weight:600;font-size:13px}.user-table .ops{white-space:nowrap}.user-table .ops button{border:1px solid #e3e6ea;background:#f4f5f7;color:#4b5563;cursor:pointer;font-family:inherit;font-size:13px;padding:5px 14px;border-radius:6px;margin-right:8px}.user-table .ops button:hover{background:#e9ebef}.user-table .ops button.dgr{background:#fdf0f0;border-color:#f3c2c2;color:#e05252}.user-table .ops button.dgr:hover{background:#fbe3e3}html.dark .user-table .ops button{background:#262b33;border-color:#333945;color:#cbd5e1}html.dark .user-table .ops button.dgr{background:#3a2326;border-color:#5b3238;color:#f08a8a}.perm-switch{position:relative;display:inline-block;width:40px;height:22px;vertical-align:middle}.perm-switch input{opacity:0;width:0;height:0}.perm-switch i{position:absolute;inset:0;background:#d1d5db;border-radius:999px;transition:.2s;cursor:pointer}.perm-switch i:before{content:'';position:absolute;width:18px;height:18px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s}.perm-switch input:checked+i{background:#2563eb}.perm-switch input:checked+i:before{transform:translateX(18px)}.perm-switch input:disabled+i{opacity:.45;cursor:default}html.dark .user-table th,html.dark .user-table td{border-bottom-color:#2c3038}@media(max-width:760px){.user-table{font-size:13px}.user-table th,.user-table td{padding:8px 4px}}
 .ua-mask{display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:120;align-items:flex-start;justify-content:center;padding:48px 16px;box-sizing:border-box}.ua-mask.open{display:flex}.ua-box{background:#fff;border-radius:14px;width:680px;max-width:100%;padding:22px 26px 20px;box-shadow:0 18px 50px rgba(0,0,0,.22);box-sizing:border-box}.ua-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.ua-head h3{margin:0;font-size:17px}.ua-close{border:none;background:none;font-size:20px;color:#9aa0a8;cursor:pointer;line-height:1}.ua-row{display:flex;align-items:center;gap:16px;padding:13px 0;border-bottom:1px solid #eef0f3}.ua-row label{width:110px;flex:none;font-size:14px;color:#374151}.ua-row label i{color:#dc2626;font-style:normal}.ua-row input{flex:1;min-width:0;border:1px solid #d7dce3;border-radius:8px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box;background:#fff;color:inherit}.ua-err{display:none;color:#dc2626;font-size:13px;padding-top:10px}.ua-err.show{display:block}.ua-btns{display:flex;justify-content:flex-end;gap:10px;padding-top:16px}.ua-cancel{border:1px solid #d7dce3;background:#fff;border-radius:8px;padding:8px 20px;cursor:pointer;font-family:inherit;font-size:14px}.ua-save{border:none;background:#2563eb;color:#fff;border-radius:8px;padding:8px 20px;cursor:pointer;font-family:inherit;font-size:14px}.ua-save:disabled{opacity:.6}html.dark .ua-box{background:#1f2229}html.dark .ua-row{border-bottom-color:#2c3038}html.dark .ua-row label{color:#cbd5e1}html.dark .ua-row input{background:#171a20;border-color:#333945}html.dark .ua-cancel{background:#1f2229;color:#e5e7eb;border-color:#333945}@media(max-width:640px){.ua-row{flex-direction:column;align-items:stretch;gap:6px}.ua-row label{width:auto}}
-.tag-page-head{display:flex;align-items:center;justify-content:space-between;gap:16px}.tag-page-manage{flex:none;border:none;background:#eef3fe;color:#2563eb;border-radius:999px;padding:5px 16px;font-size:13.5px;cursor:pointer;font-family:inherit;line-height:1.5}.tag-page-manage:hover{background:#dfeaff}html.dark .tag-page-manage{background:#24304d;color:#8fb0f5}.tag-admin .tag-rows{overflow:visible;margin-top:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.tag-admin .tag-row{border:1px solid #e6e0d2;border-radius:12px;padding:8px;background:#fff;gap:5px;min-width:0}.tag-admin .tag-row input{padding:6px 7px}.tag-admin .tag-row button{padding:6px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex:none}.tag-admin .tag-row button svg{width:16px;height:16px;display:block}.tag-admin .tag-row .tag-drag{padding:6px 0}.tag-admin .tag-row .pian-cnt{padding:1px 6px}html.dark .tag-admin .tag-row{background:#1f2229;border-color:#333945}@media(max-width:1250px){.tag-admin .tag-rows{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:760px){.tag-admin .tag-rows{grid-template-columns:1fr}}
+.tag-page-head{display:flex;align-items:center;justify-content:space-between;gap:16px}.tag-page-manage{flex:none;border:none;background:#2563eb;color:#fff;border-radius:999px;padding:6px 18px;font-size:13.5px;cursor:pointer;font-family:inherit;line-height:1.5}.tag-page-manage:hover{background:#1d4ed8}html.dark .tag-page-manage{background:#2563eb;color:#fff}.tag-admin .tag-rows{overflow:visible;margin-top:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.tag-admin .tag-row{border:1px solid #e6e0d2;border-radius:12px;padding:8px;background:#fff;gap:5px;min-width:0}.tag-admin .tag-row input{padding:6px 7px}.tag-admin .tag-row button{padding:6px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex:none}.tag-admin .tag-row button svg{width:16px;height:16px;display:block}.tag-admin .tag-row .tag-drag{padding:6px 0}.tag-admin .tag-row .pian-cnt{padding:1px 6px}html.dark .tag-admin .tag-row{background:#1f2229;border-color:#333945}@media(max-width:1250px){.tag-admin .tag-rows{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:760px){.tag-admin .tag-rows{grid-template-columns:1fr}}
 .tag-head{position:sticky;top:9px;z-index:60;padding:18px 26px 16px}.tag-head::after{content:"";position:absolute;left:26px;right:26px;bottom:0;height:1px;background:#e5e7eb}.tag-head::before{content:"";position:absolute;left:-2px;right:-2px;top:-10px;height:25px;pointer-events:none;background:radial-gradient(circle at 17px 25px,transparent 15.5px,var(--pg) 16px) left top/17px 25px no-repeat,radial-gradient(circle at 0px 25px,transparent 15.5px,var(--pg) 16px) right top/17px 25px no-repeat,linear-gradient(var(--pg),var(--pg)) left top/100% 9px no-repeat}html.dark .tag-head::after{background:#343945}
 @media(max-width:640px){.tag-head{padding:11px 16px 12px}.tag-head::after{left:16px;right:16px}.tag-head::before{height:23px;background:radial-gradient(circle at 15px 23px,transparent 13.5px,var(--pg) 14px) left top/15px 23px no-repeat,radial-gradient(circle at 0px 23px,transparent 13.5px,var(--pg) 14px) right top/15px 23px no-repeat,linear-gradient(var(--pg),var(--pg)) left top/100% 9px no-repeat}}
 .arch-year{margin-bottom:26px;scroll-margin-top:96px}
@@ -1104,7 +1165,7 @@ function blogSide(posts, tocHtml, cfg){ cfg=cfg||BLOG_CFG_DFT;
   const arch=Object.keys(years).sort().reverse().map(y=>`<a href="${blogUrl(cfg,'/archives')}#y${y}"><span>${y} 年</span><em class="pian-cnt">${years[y]} 篇</em></a>`).join('')||'<div style="color:#aaa;font-size:13px">暂无</div>';
   const tags=blogOrderTags(Object.keys(cats).filter(c=>c!=='未分类'&&!blogTagNonHotCache.includes(c))).map(c=>`<a href="${blogUrl(cfg,'/tags/' + encodeURIComponent(c))}">${blogEsc(c)}</a>`).join('')||'<span style="color:#aaa;font-size:13px">暂无标签</span>';
   return `<aside class="side">
-<div class="card profile"><button type="button" class="profile-settings" id="blogSettingsBtn" title="Blog 设置" aria-label="Blog 设置" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button><a class="profile-users" id="blogUsersNav" href="${blogUrl(cfg,'/users')}" title="用户管理" aria-label="用户管理" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></a><a class="profile-images" id="blogImagesNav" href="${blogUrl(cfg,'/images')}" title="贴图管理" aria-label="贴图管理" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg></a><button type="button" class="profile-pwd" id="blogChangePwdBtn" title="修改密码" aria-label="修改密码" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button><button type="button" class="profile-write" id="blogWriteBtn" title="写文章" aria-label="写文章" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><div class="avatar">${cfg.avatar?`<img src="${blogEsc(cfg.avatar)}" alt="">`:blogEsc((cfg.author||'B').slice(0,1))}</div><h2>${blogEsc(cfg.author)}</h2>${cfg.bio?`<p>${blogEsc(cfg.bio)}</p>`:''}
+<div class="card profile"><button type="button" class="profile-settings" id="blogSettingsBtn" title="Blog 设置" aria-label="Blog 设置" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button><a class="profile-users" id="blogUsersNav" href="${blogUrl(cfg,'/users')}" title="用户管理" aria-label="用户管理" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></a><a class="profile-images" id="blogImagesNav" href="${blogUrl(cfg,'/images')}" title="媒体管理" aria-label="媒体管理" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg></a><button type="button" class="profile-pwd" id="blogChangePwdBtn" title="修改密码" aria-label="修改密码" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button><button type="button" class="profile-write" id="blogWriteBtn" title="写文章" aria-label="写文章" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><div class="avatar">${cfg.avatar?`<img src="${blogEsc(cfg.avatar)}" alt="">`:blogEsc((cfg.author||'B').slice(0,1))}</div><h2>${blogEsc(cfg.author)}</h2>${cfg.bio?`<p>${blogEsc(cfg.bio)}</p>`:''}
 <div class="stats"><div><span>文章</span><b>${posts.length}</b></div><div><span>年份</span><b>${Object.keys(years).length}</b></div><div><span>标签</span><b>${Object.keys(cats).length}</b></div></div><div class="socials">${cfg.github?`<a href="${blogEsc(cfg.github)}" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.93c.58.1.79-.25.79-.55v-2.15c-3.2.7-3.87-1.54-3.87-1.54-.53-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 1.67.41.36.78 1.06 0 2.14v3.17c0 .31.2.66.8.55A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg></a>`:`<a href="#" title="GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.93c.58.1.79-.25.79-.55v-2.15c-3.2.7-3.87-1.54-3.87-1.54-.53-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 1.67.41.36.78 1.06 0 2.14v3.17c0 .31.2.66.8.55A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg></a>`}<a href="${blogUrl(cfg,'/rss.xml')}" title="RSS" aria-label="RSS"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1" fill="currentColor" stroke="none"/></svg></a><a href="${blogUrl(cfg,'/')}" title="主页" aria-label="主页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1Z"/></svg></a></div></div>
 <div class="card arch" id="archive"><h3>时间归档<span class="pian-cnt">${posts.length} 篇</span></h3><div class="arch-list">${arch}</div></div>
 <div class="card tagcloud"><h3>热门标签<a class="tag-manage-btn tag-all-link pian-cnt" href="${blogUrl(cfg,'/tags')}">More</a></h3><div class="tags-list">${tags}</div></div></aside>`;
@@ -1212,7 +1273,7 @@ router.post('/blog/viewer-logout', wrap(async (req, res) => {
    被任一公开文章或 Blog 头像引用的图保持公开直出、缓存不变；
    只被私密/草稿引用、或未被任何文章引用的图，要求有效查看会话
    （blog_viewer），且为作者/
-   上传者本人、admin 或系统设置权限（贴图管理），否则 404。
+   上传者本人、admin 或系统设置权限（媒体管理），否则 404。
    原图与 thumb 同规则（thumb 按同 stem 映射回原图键）。
    引用索引内存缓存：2 秒内直接复用，之后以文章/设置/归属指纹
    判断是否重建，文章与贴图变更后最迟 2 秒失效。 */
@@ -1324,7 +1385,7 @@ function blogToc(html){
 const blogLightboxScript = `<script>
 (function(){
  var imgs=[];
- function collect(){imgs=Array.prototype.slice.call(document.querySelectorAll('article.body img'));}
+ function collect(){imgs=Array.prototype.slice.call(document.querySelectorAll('article.body img,.img-grid img[data-url]'));}
  var mask=document.createElement('div');mask.className='lb-mask';
  mask.innerHTML='<img class="lb-img" alt="">'
   +'<div class="lb-bar"><button type="button" class="lb-btn" data-act="out" title="缩小">−</button>'
@@ -1342,7 +1403,7 @@ const blogLightboxScript = `<script>
  function show(i){
   if(!imgs.length)return;
   idx=(i+imgs.length)%imgs.length;
-  pic.src=imgs[idx].currentSrc||imgs[idx].src;
+  pic.src=imgs[idx].getAttribute('data-url')||imgs[idx].currentSrc||imgs[idx].src;
   count.textContent=(idx+1)+' / '+imgs.length;
   mask.querySelector('.lb-prev').style.display=imgs.length>1?'':'none';
   mask.querySelector('.lb-next').style.display=imgs.length>1?'':'none';
@@ -1615,16 +1676,33 @@ const blogArticleScript = `<script>
   sc.onerror=function(){cb(new Error('编辑器加载失败'))};
   document.head.appendChild(sc);
  }
+ document.addEventListener('paste',function(e){
+  if(!editing||!vditor||!e.target.closest||!e.target.closest('#ieVditor'))return;
+  var t=String(e.clipboardData&&e.clipboardData.getData?e.clipboardData.getData('text/plain'):'').replace(/^\s+|\s+$/g,'');
+  if(/^https?:\/\/[^\s]+\.(mp4|webm|mov)(\?[^\s]*)?$/i.test(t)){
+   e.preventDefault();e.stopPropagation();
+   vditor.insertValue('\n\n<video controls playsinline preload="metadata" src="'+t+'" style="max-width:100%"></video>\n\n');
+  }
+ },true);
  function uploadFile(file){
-  if(!file||String(file.type||'').indexOf('image/')!==0)return;
-  if(file.size>10*1024*1024)return ieMsg('图片不能超过10MB');
-  ieMsg('图片上传中…');
+  if(!file)return;
+  var type=String(file.type||'');
+  var isImg=type.indexOf('image/')===0, isVid=type.indexOf('video/')===0;
+  var attachExt=/\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i.test(file.name||'');
+  if(!isImg&&!isVid&&!attachExt)return ieMsg('仅支持图片、视频和小文件附件');
+  if(isImg&&file.size>10*1024*1024)return ieMsg('图片不能超过10MB');
+  if(isVid&&file.size>200*1024*1024)return ieMsg('视频不能超过200MB');
+  if(!isImg&&!isVid&&file.size>50*1024*1024)return ieMsg('附件不能超过50MB');
+  ieMsg((isImg?'图片':isVid?'视频':'附件')+'上传中…');
   file.arrayBuffer().then(function(buf){
-   return bridgeCall('upload',{name:file.name||'paste.png',type:file.type,data:buf,post_id:isNew?0:POST_ID},[buf]);
+   return bridgeCall('upload',{name:file.name||'paste.png',type:type,data:buf,post_id:isNew?0:POST_ID},[buf]);
   }).then(function(r){
    ieMsg('');
-   if(vditor)vditor.insertValue('\\n\\n![]('+r.url+')\\n\\n');
-  }).catch(function(e){ieMsg('图片上传失败：'+e.message)});
+   if(!vditor)return;
+   if(isVid)vditor.insertValue('\n\n<video controls playsinline preload="metadata" src="'+r.url+'" style="max-width:100%"></video>\n\n');
+   else if(!isImg)vditor.insertValue('\n\n['+(r.name||file.name||'附件')+']('+r.url+')\n\n');
+   else vditor.insertValue('\n\n![]('+r.url+')\n\n');
+  }).catch(function(e){ieMsg('上传失败：'+e.message)});
  }
  /* 图片菜单（同后台：设为封面/内容页隐藏/宽度上限60%·80%·100%·120%，写入 alt 标记） */
  var imgSel=null,imgOverlay=null,imgForce=null,imgObserver=null,imgCommitToken=0;
@@ -1998,7 +2076,7 @@ const blogArticleScript = `<script>
      'quote','line','code','inline-code','insert-before','insert-after','|',
      'upload','table','|','undo','redo','|',
      'edit-mode','both','preview','outline','fullscreen'],
-    upload:{accept:'image/png,image/jpeg,image/gif,image/webp',multiple:true,
+    upload:{accept:'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.zip,.rar,.7z,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md',multiple:true,
      handler:function(files){[].slice.call(files).forEach(uploadFile);return null}},
     input:function(){setTimeout(function(){applyImgWidths();colorDisplay();ieTocUpdate()},150)},
     after:function(){ieFitHeight();ieFitWatch();try{ieMsg('')}catch(e){}try{imgBind()}catch(e){}try{applyImgWidths()}catch(e){}try{colorDisplay()}catch(e){}try{ieStickyBind()}catch(e){}ieFitHeight();ieFitWatch();requestAnimationFrame(ieFitHeight);setTimeout(ieFitHeight,300);setTimeout(ieFitWatch,1000);try{if(vditor&&window.innerWidth>700)vditor.focus()}catch(e){}ieTocUpdate();setTimeout(ieTocUpdate,600)}
@@ -3022,10 +3100,15 @@ async function handleBlogAuthCheck(req,res){
    });
   }
   if(action==='upload'){
-   var types=['image/png','image/jpeg','image/gif','image/webp'];
-   if(types.indexOf(p.type)<0)return Promise.reject(new Error('仅支持 png/jpg/gif/webp 图片'));
-   if(!p.data||p.data.byteLength>10*1024*1024)return Promise.reject(new Error('图片不能超过10MB'));
-   return processImage(p,true).then(function(pr){
+   var itypes=['image/png','image/jpeg','image/gif','image/webp'];
+   var vtypes=['video/mp4','video/webm','video/quicktime'];
+   var isImg=itypes.indexOf(p.type)>=0, isVid=vtypes.indexOf(p.type)>=0;
+   var attachExt=/\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i.test(p.name||'');
+   if(!isImg&&!isVid&&!attachExt)return Promise.reject(new Error('仅支持图片、视频和小文件附件'));
+   var lim=isImg?10*1024*1024:isVid?200*1024*1024:50*1024*1024;
+   if(!p.data||p.data.byteLength>lim)return Promise.reject(new Error(isImg?'图片不能超过10MB':isVid?'视频不能超过200MB':'附件不能超过50MB'));
+   var prep=isImg?processImage(p,true):Promise.resolve({blob:new Blob([p.data],{type:p.type||'application/octet-stream'}),thumb:null,meta:{}});
+   return prep.then(function(pr){
     var fd=new FormData();
     fd.append('post_id',String(p.post_id||0));
     fd.append('file',pr.blob,String(p.name||'paste.png').slice(0,120));
@@ -3034,7 +3117,7 @@ async function handleBlogAuthCheck(req,res){
     return fetch('/api/dns/blog/upload',{method:'POST',credentials:'include',body:fd})
      .then(function(r){return r.json().catch(function(){return{}}).then(function(j){
       if(!r.ok||!j.url)throw new Error(j.msg||('HTTP '+r.status));
-      return{url:j.url};
+      return{url:j.url,name:j.name,type:j.type};
      })});
    });
   }
@@ -3150,27 +3233,39 @@ router.delete('/dns/blog-users/:uid', auth, wrap(async (req, res) => {
 }));
 router.post('/dns/blog/upload', auth, async (req, res) => {
   await new Promise(resolve => blogUpload.single('file')(req, res, async err => {
-    if (err) { res.status(400).json({ msg: err.code === 'LIMIT_FILE_SIZE' ? '图片不能超过10MB' : err.message }); resolve(); return; }
-    if (!req.file) { res.status(400).json({ msg: '仅支持 png/jpg/gif/webp 图片' }); resolve(); return; }
+    if (err) { res.status(400).json({ msg: err.code === 'LIMIT_FILE_SIZE' ? '文件过大' : err.message }); resolve(); return; }
+    if (!req.file) { res.status(400).json({ msg: '仅支持图片、视频和小文件附件' }); resolve(); return; }
     try {
     const postId = parseInt((req.body && req.body.post_id) || req.query.post_id, 10) || 0;
     if (postId) {
       const [[post]] = await pool.query('SELECT * FROM blog_posts WHERE id=?', [postId]);
       if (!post || !await canEditBlog(req, post)) { res.status(403).json({ msg: '只能编辑自己的文章' }); resolve(); return; }
     }
-    const ext = { 'image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','image/webp':'.webp' }[req.file.mimetype];
-    const name = Date.now().toString(36) + crypto.randomBytes(6).toString('hex') + ext;
+    const mime = String(req.file.mimetype || '');
+    const isVideo = mime.startsWith('video/');
+    const isImage = mime.startsWith('image/');
+    const attachExt = !isVideo && !isImage ? blogAttachExtOf(req.file.originalname) : '';
+    const isAttach = !!attachExt;
+    const extMap = { 'image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','image/webp':'.webp','video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov' };
+    const ext = isAttach ? attachExt : extMap[mime];
+    if (!ext) { res.status(400).json({ msg: '仅支持图片、视频和小文件附件' }); resolve(); return; }
+    const size = req.file.buffer ? req.file.buffer.byteLength : 0;
+    const lim = isImage ? 10 * 1024 * 1024 : isVideo ? 200 * 1024 * 1024 : 50 * 1024 * 1024;
+    if (size > lim) { res.status(400).json({ msg: isImage ? '图片不能超过10MB' : isVideo ? '视频不能超过200MB' : '附件不能超过50MB' }); resolve(); return; }
     const ym = await blogUploadYm(postId);
-    const imgBuf = await blogCapImageWidth(req.file.buffer);
-    const dim = blogImageSizeFromHeader(Buffer.from(imgBuf)) || {};
-    await putImage(ym + '/' + name, imgBuf, req.file.mimetype, {
+    const name = await blogUploadName(ym, req.file.originalname, ext);
+    const buf = isImage ? await blogCapImageWidth(req.file.buffer) : req.file.buffer;
+    const dim = isImage ? (blogImageSizeFromHeader(Buffer.from(buf)) || {}) : {};
+    const ctype = isAttach ? (BLOG_ATTACH_MIME[ext.slice(1)] || 'application/octet-stream') : mime;
+    await putImage(ym + '/' + name, buf, ctype, isImage ? {
       w: req.body.width || dim.width, h: req.body.height || dim.height,
       lum: req.body.lum, r: req.body.r, g: req.body.g, b: req.body.b,
-    });
-    await blogMakeThumb(imgBuf, name, req.thumbFile && req.thumbFile.buffer);
+    } : {});
+    if (isImage) await blogMakeThumb(buf, name, req.thumbFile && req.thumbFile.buffer);
     const _up = await me(req).catch(() => null);
     await blogRecordImageOwner(ym + '/' + name, _up && _up.id);
-    res.json({ ok: 1, url: '/upload/' + ym + '/' + name });
+    res.json({ ok: 1, url: '/upload/' + ym + '/' + encodeURIComponent(name), name,
+      type: isVideo ? 'video' : (isAttach ? 'file' : 'image'), size });
     } catch (e) { res.status(500).json({ msg: e.message }); }
     resolve();
   }));
@@ -4262,7 +4357,7 @@ router.put('/dns/blog/tags', auth, wrap(async (req, res) => {
     res.json({ ok: 1, changed, tags: await blogTagCounts() });
   } catch (e) { await conn.rollback(); throw e; } finally { conn.release(); }
 }));
-/* ---- Blog 贴图管理：仅管理员/系统设置权限；只管理原图，thumb 随原图删 ---- */
+/* ---- Blog 媒体管理：仅管理员/系统设置权限；只管理原图，thumb 随原图删 ---- */
 router.get('/dns/blog/images', auth, wrap(async (req, res) => {
   const _u = await me(req);
   if (!await isAdmin(req) && !(_u && _u.perm_system)) return res.status(403).json({ msg: '无系统设置权限' });
@@ -4272,32 +4367,35 @@ router.get('/dns/blog/images', auth, wrap(async (req, res) => {
   const months = new Set();
   await loadImageIndex();
   for (const [key, info] of allImages()) {
-    if (key.startsWith('thumb/') || !BLOG_IMG_EXT.test(key)) continue;
+    if (key.startsWith('thumb/') || !BLOG_MEDIA_EXT.test(key)) continue;
     const ym = /^\d{4}-\d{2}\//.test(key) ? key.slice(0, 7) : '';
     const thumbName = blogThumbName(path.basename(key));
     const hasThumb = imageExists('thumb/' + thumbName);
     const refs = refMap.get(key) || { posts: [], avatar: false, icon: false };
-    items.push({ key, name: path.basename(key), ym, size: info.size || 0,
+    const mtype = BLOG_VIDEO_EXT.test(key) ? 'video' : (BLOG_ATTACH_EXT.test(key) ? 'file' : 'image');
+    items.push({ key, name: path.basename(key), ym, size: info.size || 0, type: mtype,
       mtime: info.uploaded || 0,
-      url: '/upload/' + key,
-      thumb: hasThumb ? '/upload/thumb/' + thumbName : '/upload/' + key,
+      url: '/upload/' + key.split('/').map(encodeURIComponent).join('/'),
+      thumb: mtype === 'image' && hasThumb ? '/upload/thumb/' + thumbName : '/upload/' + key.split('/').map(encodeURIComponent).join('/'),
       used: refs.posts.length > 0 || refs.avatar || refs.icon, posts: refs.posts, avatar: refs.avatar, icon: refs.icon });
     if (ym) months.add(ym);
   }
   const qYm = String(req.query.ym || '');
   const qUsed = String(req.query.used || '');
+  const qType = String(req.query.type || '');
+  const totalSize = items.reduce((a, it) => a + (it.size || 0), 0);
   const list = items
-    .filter(it => (!qYm || it.ym === qYm) && (!qUsed || (qUsed === 'used' ? it.used : !it.used)))
+    .filter(it => (!qYm || it.ym === qYm) && (!qType || it.type === qType) && (!qUsed || (qUsed === 'used' ? it.used : !it.used)))
     .sort((a, b) => (b.mtime - a.mtime) || (a.key < b.key ? -1 : 1));
   if (req.query.page !== undefined) {
     const pageSize = 50;
     const pages = Math.max(1, Math.ceil(list.length / pageSize));
     const page = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
-    return res.json({ ok: 1, months: [...months].sort().reverse(), total: items.length,
+    return res.json({ ok: 1, months: [...months].sort().reverse(), total: items.length, totalSize, filteredSize: list.reduce((a, it) => a + (it.size || 0), 0),
       filtered: list.length, page, pages, pageSize,
       items: list.slice((page - 1) * pageSize, page * pageSize) });
   }
-  res.json({ ok: 1, months: [...months].sort().reverse(), total: items.length, items: list });
+  res.json({ ok: 1, months: [...months].sort().reverse(), total: items.length, totalSize, filteredSize: list.reduce((a, it) => a + (it.size || 0), 0), items: list });
 }));
 router.post('/dns/blog/images/delete', auth, wrap(async (req, res) => {
   const _u = await me(req);
@@ -4305,8 +4403,8 @@ router.post('/dns/blog/images/delete', auth, wrap(async (req, res) => {
   const body = req.body || {};
   const keys = Array.isArray(body.keys) ? [...new Set(body.keys.map(x => String(x)))] : [];
   const force = !!body.force;
-  if (!keys.length) return res.status(400).json({ msg: '请选择要删除的图片' });
-  if (keys.length > 200) return res.status(400).json({ msg: '一次最多删除 200 张' });
+  if (!keys.length) return res.status(400).json({ msg: '请选择要删除的媒体' });
+  if (keys.length > 200) return res.status(400).json({ msg: '一次最多删除 200 个' });
   const refMap = await blogImageRefMap();
   const deleted = [], failed = [], used = [];
   for (const key of keys) {
@@ -4461,11 +4559,15 @@ async function parseRequest(request) {
             };
             if (k === 'thumb') req.thumbFile = file;
             else if (k === 'file') {
-              if (file.size > 10 * 1024 * 1024) {
-                const e = new Error('图片不能超过10MB');
+              const _isImg = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mimetype);
+              const _isVid = ['video/mp4', 'video/webm', 'video/quicktime'].includes(file.mimetype);
+              const _isAtt = /\.(zip|rar|7z|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md)$/i.test(file.originalname || '');
+              const _lim = _isImg ? 10 * 1024 * 1024 : _isVid ? 200 * 1024 * 1024 : 50 * 1024 * 1024;
+              if ((_isImg || _isVid || _isAtt) && file.size > _lim) {
+                const e = new Error('文件过大');
                 e.code = 'LIMIT_FILE_SIZE';
                 req.uploadError = e;
-              } else if (['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mimetype)) {
+              } else if (_isImg || _isVid || _isAtt) {
                 req.file = file;
               }
             }
@@ -4580,18 +4682,24 @@ async function handleAuth(req, res) {
 }
 
 async function handleBlogImagesPage(req, res) {
-  const viewer = await blogViewer(req);
-  const all = await blogVisiblePosts(req);
-  const cfg = await blogCfg();
+  const viewer = await blogViewer(req); const all = await blogVisiblePosts(req); const cfg = await blogCfg();
   const main = `<section class="article"><div class="art-head page-head tag-page-head">
-<h1 class="page-title">贴图管理</h1><span class="pian-cnt" id="imgCount"></span></div>
+<h1 class="page-title">媒体管理</h1><span class="pian-cnt" id="imgCount"></span></div>
 <style>
 .img-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 16px}
 .img-tools select{border:1px solid #d7dce3;border-radius:8px;padding:7px 10px;font-family:inherit;background:transparent;color:inherit}
 .img-tools button{border:none;background:#2563eb;color:#fff;border-radius:999px;padding:7px 16px;cursor:pointer;font-family:inherit}
 .img-tools button:disabled{opacity:.55}.img-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
 .img-card{position:relative;border:1px solid #ece7dd;border-radius:12px;overflow:hidden;background:#fff}
-.img-card img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;cursor:pointer}
+.img-card img,.img-card video{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;cursor:pointer;background:#111}
+.img-file{width:100%;aspect-ratio:4/3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:#faf8f3;color:inherit;text-decoration:none;padding:12px;box-sizing:border-box;text-align:center}
+.img-file b{font-size:15px;color:#fff;background:#2563eb;border-radius:8px;padding:8px 12px}
+.img-file span{font-size:12px;word-break:break-all;color:#888}
+html.dark .img-file{background:#20242e}
+.img-kind{position:absolute;left:6px;bottom:6px;color:#fff;font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.55);pointer-events:none}
+.img-modal{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;z-index:9999;padding:20px}
+.img-modal.open{display:flex}.img-modal video{max-width:min(920px,94vw);max-height:86vh;border-radius:12px;background:#000}
+.img-modal-close{position:absolute;top:14px;right:16px;width:40px;height:40px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:19px;cursor:pointer;z-index:2}
 .img-badge{position:absolute;top:6px;right:6px;color:#fff;font-size:11px;padding:2px 8px;border-radius:999px}.img-badge.used{background:rgba(22,163,74,.38)}.img-badge.unused{background:rgba(220,38,38,.42)}
 .img-check{position:absolute;top:6px;left:6px;width:18px;height:18px}
 .img-del{position:absolute;right:6px;bottom:6px;border:none;background:rgba(220,38,38,.9);color:#fff;border-radius:6px;padding:3px 10px;cursor:pointer}
@@ -4604,39 +4712,43 @@ html.dark .img-card{background:#20242e;border-color:#333945}
 @media(max-width:900px){.img-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:560px){.img-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
-<div class="img-tools"><select id="imgYm"><option value="">全部年月</option></select>
+<div class="img-tools"><select id="imgType"><option value="">全部类型</option><option value="image">图片</option><option value="video">视频</option><option value="file">附件</option></select><select id="imgYm"><option value="">全部年月</option></select>
 <select id="imgUsed"><option value="">全部状态</option><option value="used">使用中</option><option value="unused">未使用</option></select>
 <button type="button" id="imgSelectUnused">全选未使用</button>
 <button type="button" id="imgDeleteSelected">删除所选</button><span id="imgMsg"></span></div>
 <div class="img-grid" id="imgGrid"><div style="color:#999">加载中…</div></div>
+<div class="img-modal" id="imgModal"><button type="button" class="img-modal-close" id="imgModalClose" title="关闭" aria-label="关闭">✕</button><video id="imgModalVideo" controls playsinline preload="metadata"></video></div>
 <div class="img-pager" id="imgPager"></div>
 <script>
 (function(){
- var grid=document.getElementById('imgGrid'),ym=document.getElementById('imgYm'),
+ var grid=document.getElementById('imgGrid'),ym=document.getElementById('imgYm'),type=document.getElementById('imgType'),
   used=document.getElementById('imgUsed'),msg=document.getElementById('imgMsg'),pager=document.getElementById('imgPager'),items=[],curPage=1,totalPages=1;
  function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
  function load(){
   grid.innerHTML='<div style="color:#999">加载中…</div>';
-  fetch('/api/dns/blog/images?ym='+encodeURIComponent(ym.value)+'&used='+encodeURIComponent(used.value)+'&page='+curPage,{credentials:'same-origin'})
-   .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.msg||r.status);return j})})
+  fetch('/api/dns/blog/images?ym='+encodeURIComponent(ym.value)+'&used='+encodeURIComponent(used.value)+'&type='+encodeURIComponent(type.value)+'&page='+curPage,{credentials:'same-origin'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.msg||r.status);return j})})
    .then(function(j){
     items=j.items||[];curPage=j.page||1;totalPages=j.pages||1;renderPager();
-    document.getElementById('imgCount').textContent='共 '+j.total+' 张';
+    var fmt=function(n){n=+n||0;if(n>=1073741824)return (n/1073741824).toFixed(1).replace(/\.0$/,'')+'G';if(n>=1048576)return Math.round(n/1048576)+'M';if(n>=1024)return Math.round(n/1024)+'K';return n+'B'};
+    var capEl=document.getElementById('imgCount'),ratio=(j.totalSize||0)/10737418240;
+    capEl.textContent='共 '+j.total+' 个 · '+fmt(j.totalSize)+'/10G'+((j.filtered!=null&&j.filtered!==j.total)?' · 筛选 '+j.filtered+' 个 · '+fmt(j.filteredSize):'');
+    capEl.style.color=ratio>=0.9?'#dc2626':(ratio>=0.8?'#d97706':'');
+    capEl.style.fontWeight=ratio>=0.8?'700':'';
     var cur=ym.value;
     ym.innerHTML='<option value="">全部年月</option>'+(j.months||[]).map(function(m){return '<option'+(m===cur?' selected':'')+'>'+esc(m)+'</option>'}).join('');
     grid.innerHTML=items.map(function(it){
      return '<div class="img-card">'+(it.used?'':'<input type="checkbox" class="img-check" value="'+esc(it.key)+'">')+
       '<span class="img-badge '+(it.used?'used':'unused')+'">'+(it.used?'使用中':'未使用')+'</span>'+
-      '<img src="'+esc(it.thumb)+'" data-url="'+esc(it.url)+'" title="'+esc(it.key)+'" loading="lazy">'+
+      (it.type==='video'
+        ? '<video src="'+esc(it.url)+'" data-url="'+esc(it.url)+'" title="'+esc(it.key)+'" preload="metadata" muted playsinline></video><span class="img-kind">视频</span>'
+        : (it.type==='file'
+          ? '<a class="img-file" href="'+esc(it.url)+'" download title="'+esc(it.key)+'"><b>'+esc((it.name.match(/\\.([a-z0-9]+)$/i)||[,'FILE'])[1].toUpperCase())+'</b><span>'+esc(it.name)+'<br>'+fmt(it.size)+'</span></a><span class="img-kind">附件</span>'
+          : '<img src="'+esc(it.thumb)+'" data-url="'+esc(it.url)+'" title="'+esc(it.key)+'" loading="lazy">'))+
       (it.used?'':'<button type="button" class="img-del" data-key="'+esc(it.key)+'">删除</button>')+'</div>';
-    }).join('')||'<div style="color:#999">暂无图片</div>';
+    }).join('')||'<div style="color:#999">暂无媒体</div>';
    }).catch(function(e){grid.innerHTML='<div style="color:#dc2626">加载失败：'+esc(e.message)+'（需管理员或系统设置权限）</div>'});
  }
- function del(keys,force){
-  return fetch('/api/dns/blog/images/delete',{method:'POST',credentials:'same-origin',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify({keys:keys,force:!!force})})
-   .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.msg||r.status);return j})});
- }
+ function del(keys,force){return fetch('/api/dns/blog/images/delete',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({keys:keys,force:!!force})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.msg||r.status);return j})})}
  function renderPager(){
   if(totalPages<=1){pager.innerHTML='';return}
   var nums=[];
@@ -4653,22 +4765,28 @@ html.dark .img-card{background:#20242e;border-color:#333945}
   load();window.scrollTo({top:0,behavior:'smooth'});
  });
  ym.addEventListener('change',function(){curPage=1;load()});
+ type.addEventListener('change',function(){curPage=1;load()});
  used.addEventListener('change',function(){curPage=1;load()});
  document.getElementById('imgSelectUnused').addEventListener('click',function(){
   grid.querySelectorAll('.img-check').forEach(function(c){c.checked=true});
  });
  document.getElementById('imgDeleteSelected').addEventListener('click',function(){
   var keys=[].map.call(grid.querySelectorAll('.img-check:checked'),function(c){return c.value});
-  if(!keys.length){msg.textContent='请先选择未使用图片';return}
-  if(!confirm('删除所选 '+keys.length+' 张图片？'))return;
-  del(keys,false).then(function(j){msg.textContent='已删除 '+(j.deleted||[]).length+' 张';load()})
+  if(!keys.length){msg.textContent='请先选择未使用媒体';return}
+  if(!confirm('删除所选 '+keys.length+' 个媒体？'))return;
+  del(keys,false).then(function(j){msg.textContent='已删除 '+(j.deleted||[]).length+' 个';load()})
    .catch(function(e){msg.textContent='删除失败：'+e.message});
  });
+ var modal=document.getElementById('imgModal'),modalVideo=document.getElementById('imgModalVideo');
+ function closeModalVid(){modalVideo.pause();modalVideo.removeAttribute('src');modalVideo.load();modal.classList.remove('open')}
+ document.getElementById('imgModalClose').addEventListener('click',closeModalVid);
+ modal.addEventListener('click',function(e){if(e.target===modal)closeModalVid()});
+ document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal.classList.contains('open'))closeModalVid()});
  grid.addEventListener('click',function(e){
-  var img=e.target.closest('img[data-url]');
-  if(img){window.open(img.getAttribute('data-url'),'_blank');return}
+  var vid=e.target.closest('video[data-url]');
+  if(vid){modalVideo.src=vid.getAttribute('data-url');modal.classList.add('open');modalVideo.play().catch(function(){});return}
   var btn=e.target.closest('.img-del');
-  if(btn&&confirm('删除这张图片？')){
+  if(btn&&confirm('删除这个媒体？')){
    del([btn.getAttribute('data-key')],false).then(load)
     .catch(function(err){msg.textContent='删除失败：'+err.message});
   }
@@ -4676,7 +4794,7 @@ html.dark .img-card{background:#20242e;border-color:#333945}
  load();
 })();
 </script></section>`;
-  blogPage(req, res, all, 'images', '贴图管理', main, { viewer }, cfg);
+  blogPage(req, res, all, 'images', '媒体管理', main, { viewer }, cfg);
 }
 
 async function serveBlogImage(req, res) {
@@ -4702,8 +4820,11 @@ async function serveBlogImage(req, res) {
   const obj = await getImageObject(rel);
   if (!obj) return res.status(404).type('text').send('Not Found');
   const type = (obj.httpMetadata && obj.httpMetadata.contentType) ||
-    ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+    ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+       mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', ...BLOG_ATTACH_MIME }
       [rel.split('.').pop().toLowerCase()] || 'application/octet-stream');
+  if (BLOG_ATTACH_EXT.test(rel))
+    res.set('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(rel.split('/').pop()));
   res.set('Content-Type', type);
   if (obj.httpEtag) res.set('ETag', obj.httpEtag);
   if (isPublic) res.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
