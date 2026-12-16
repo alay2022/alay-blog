@@ -49,21 +49,23 @@ Fork 本仓库后，在 Cloudflare Pages 中连接自己的仓库：
 
 同时在 Settings → Runtime 中启用 `nodejs_compat` compatibility flag。
 
-### 4. 配置环境变量
+### 4. 环境变量（不需要建）
 
-在 Pages 项目的 Settings → Variables and Secrets 中添加：
+零变量即可全自动部署：首次访问自动建表、建管理员
+（账号 `admin`、密码 `admin`）和默认站点设置。
+登录后在站点设置里改站名、作者名、简介，点左侧锁图标改密码。
 
-| 变量 | 必填 | 说明 |
-| --- | --- | --- |
-| `ADMIN_USERNAME` | 否 | 首次管理员用户名，默认 `admin` |
-| `ADMIN_PASSWORD` | 建议 | 首次管理员密码；不设置则为 `admin`，登录后建议修改 |
-| `SITE_NAME` | 否 | 首次站点名 |
-| `SITE_AUTHOR` | 否 | 首次作者名 |
-| `SITE_BIO` | 否 | 首次简介 |
-| `BLOG_API_AUTHOR` | 否 | 发布 API 默认作者，默认 `admin` |
+以下变量全部可选，只在空库首次初始化时生效，之后改了也不覆盖
+已有账号和设置，一般不用建：
 
-Production 和 Preview 都要配置。部署后访问站点，用管理员账号登录。
-如果没有设置 `ADMIN_PASSWORD`，建议登录后修改默认密码 `admin`。
+| 变量 | 说明 |
+| --- | --- |
+| `ADMIN_USERNAME` | 首次管理员用户名，默认 `admin` |
+| `ADMIN_PASSWORD` | 首次管理员密码，默认 `admin` |
+| `SITE_NAME` | 首次站点名 |
+| `SITE_AUTHOR` | 首次作者名 |
+| `SITE_BIO` | 首次简介 |
+| `BLOG_API_AUTHOR` | 发布 API 默认作者，默认 `admin` |
 
 数据库表会在首次访问时自动创建；也可以提前执行
 `migrations/0001_init.sql`。管理员和默认站点设置只在空库时创建，

@@ -37,11 +37,12 @@ description: 全自动把 alay2022/alay-blog 部署到用户自己的 Cloudflare
    - R2 bucket，变量名 `IMAGES`
    - Compatibility flag：`nodejs_compat`
    - Compatibility date：`2025-04-01` 或更新
-6. **环境变量**（Production 和 Preview 都要）：
-   - `ADMIN_PASSWORD`：用户给的管理员密码（强烈建议设置）
-   - `SITE_NAME`、`SITE_AUTHOR`、`SITE_BIO`：按用户给的填，不给可省略
-   - `ADMIN_USERNAME` 不填默认 `admin`
-   - 不要设置 `SITE_URL`、`IMG_URL`，当前版本不需要
+6. **环境变量：一个都不用建**，零变量全自动。首次访问自动建表、
+   建管理员（账号 `admin`、密码 `admin`）和默认站点设置。
+   只有用户明确给了管理员密码/站名/作者名时，才可选设置
+   `ADMIN_PASSWORD`、`SITE_NAME`、`SITE_AUTHOR`、`SITE_BIO`
+   （Production 和 Preview 都设）；没给就跳过，不要追问。
+   不要设置 `SITE_URL`、`IMG_URL`，当前版本不需要。
 7. **触发部署**并等到成功。数据库表和管理员账号在首次访问时自动创建，
    不需要手动跑 migration（也可以提前执行 `migrations/0001_init.sql`）。
 8. **绑定域名**：在 Pages 项目 Custom domains 里添加用户域名，
